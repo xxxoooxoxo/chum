@@ -363,7 +363,8 @@ fn Vim.start_search(mut v: Vim, t: str, c: Cmd, n: u64) -> Way {
     let back = c.key == '?'
     let (pat, tail) = split_search(c.line, if back { '?' } else { '/' })
     let old = v.search.clone()
-    let s = Search { text: if pat.is_empty() { old.text.clone() } else { pat }, back, smart: if pat.is_empty() { old.smart } else { true } }
+    let again = pat.is_empty()
+    let s = Search { text: if again { old.text.clone() } else { pat }, back, smart: if again { old.smart } else { true } }
     if tail is .Some(end) {
         let i: u64 = 0
         if !end.is_empty() {

@@ -9,7 +9,7 @@
 extern uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b);
 // The library's event kinds, and the `Hotkey` ids that app.blood gives this file's messages.
 enum { EV_DOWN = 4, EV_UP = 5, EV_HOTKEY = 11, RIGHT_BUTTON = 1 << 16 };
-enum { HOTKEY_SUMMON = 1, HOTKEY_SWABBED = 2, HOTKEY_PROOFED = 5 };
+enum { HOTKEY_SUMMON = 1, HOTKEY_SWABBED = 2, HOTKEY_PROOFED = 5, HOTKEY_REOPENED = 6 };
 extern void chum_install_drops(NSWindow *, uint64_t);
 extern BOOL chum_paste_has_file(NSPasteboard *);
 static NSWindow *note_window(void);
@@ -256,6 +256,10 @@ void chum_mac_watch_right_clicks(uint64_t host) {
     watch_full_screen(note);
     watch_edges(note);
     chum_install_drops(note, host);
+    // The library keeps Dock clicks to itself. Chum is always hidden when its window is away, so
+    // being unhidden is the sign to bring it back.
+    [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidUnhideNotification object:NSApp queue:nil
+        usingBlock:^(NSNotification *n) { (void)n; (void)blood_ui_post_event(g_host, EV_HOTKEY, 0, HOTKEY_REOPENED, 0); }];
     [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskRightMouseDown handler:^NSEvent *(NSEvent *e) {
         if (e.window != note || note.attachedSheet) return e;
         NSView *view = e.window.contentView;

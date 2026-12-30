@@ -332,7 +332,7 @@ fn Vim.ex_sub(mut v: Vim, mut b: chum.edit.Buffer, first: u64, last: u64, rest: 
     let old = v.last_sub.clone()
     let fresh = if again { Option<Sub>.None } else { read_sub(rest) }
     if fresh is .None && old is .None { return .Tell { text: "Try :s/find/replace/" } }
-    let s: Sub = if fresh is .Some(x) { x.clone() } else { Sub { flags: rest.trim().clone(), ..old ?? Sub { find: "", put: "" } } }
+    let s: Sub = if fresh is .Some(x) { x.clone() } else { Sub { flags: rest.trim().clone(), ..old.clone() ?? Sub { find: "", put: "" } } }
     if s.put == "~" { s.put = if old is .Some(x) { x.put.clone() } else { "" } }
     if s.flags.starts_with("&") { s.flags = "${if old is .Some(x) { x.flags.clone() } else { "" }}${s.flags[1..]}" }
     if s.find.is_empty() { s.find = v.search.text.clone() }

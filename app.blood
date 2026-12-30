@@ -37,6 +37,8 @@ priv const SWABBED: u32 = 2
 priv const DROPPED: u32 = 3
 priv const THUMBNAIL_READY: u32 = 4
 priv const PROOFED: u32 = 5
+/// The app was unhidden, by its Dock icon or any other way.
+priv const REOPENED: u32 = 6
 pub const SUMMON_KEY: u64 = 38
 pub const SUMMON_MODS: u64 = 12
 priv const NOTICE_NS: u64 = 8_000_000_000
@@ -57,14 +59,14 @@ priv const MENU_FILE_COPY: u32 = 19
 priv const MENU_REMOVE: u32 = 20
 priv const SAVE_NS: u64 = 400_000_000
 /// A spring so short it lands on the next frame, for scrolling that follows the fingers.
-priv const DIRECT: ui.motion.Token = ui.motion.Token {
-    enter: ui.motion.Spring { duration: 0.001, bounce: 0.0 }
-    exit: ui.motion.Spring { duration: 0.001, bounce: 0.0 }
+priv const DIRECT: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.001, bounce: 0.0 }
+    exit: motion.Spring { duration: 0.001, bounce: 0.0 }
 }
 /// The caret's slide to its next place. It covers most of the way in a frame or two.
-priv const DART: ui.motion.Token = ui.motion.Token {
-    enter: ui.motion.Spring { duration: 0.025, bounce: 0.0 }
-    exit: ui.motion.Spring { duration: 0.025, bounce: 0.0 }
+priv const DART: motion.Token = motion.Token {
+    enter: motion.Spring { duration: 0.025, bounce: 0.0 }
+    exit: motion.Spring { duration: 0.025, bounce: 0.0 }
 }
 
 @derive(Copy, Eq, Show)
@@ -205,6 +207,9 @@ pub enum Msg {
     NoticeDone
     /// The shortcut from any app: come forward, or go away if already in front.
     Summon
+    /// The close button: put the window away, so the shortcut keeps working.
+    Close
+    Reopen
     Swabbed
     Dropped
     ThumbnailReady
@@ -253,7 +258,7 @@ pub struct State {
     /// The settings file, or empty to remember nothing.
     pub prefs: str = ""
     /// The size the window opens at.
-    first: ui.app.Size = ui.app.Size { w: WIDTH, h: HEIGHT }
+    first: ui.Size = ui.Size { w: WIDTH, h: HEIGHT }
     pub light: bool = true
     pub calm: bool = false
     w: f32 = WIDTH
@@ -958,7 +963,7 @@ pub fn State.recall(mut s: State) needs { std.sys.Fs } {
 pub fn State.measure(mut s: State) needs { ui.WindowHost } {
     s.typeset()
     s.h = s.want_h()
-    s.first = ui.app.Size { w: s.w, h: s.h }
+    s.first = ui.Size { w: s.w, h: s.h }
     if !(s.focus is .Off) { s.reveal(false); s.catch_up() }
 }
 
@@ -1335,6 +1340,8 @@ priv fn choose(mut s: State, choice: u32, guesses: str) needs { ui.WindowHost, c
 
 priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { ui.WindowHost, chum.Mac, std.sys.Fs, std.sys.Clock } {
     if msg is .Summon { s.summon(); return }
+    if msg is .Close { s.save(); s.shown = false; chum.Mac.hide(); return }
+    if msg is .Reopen { s.shown = true; return }
     if msg is .Swabbed { s.take_swab(); return }
     if msg is .ThumbnailReady { return }
     if msg is .Away {
@@ -1482,7 +1489,7 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { ui.Wi
         .Nothing => ()
         .Restore => s.restore()
         .NextCount => s.count = match s.count { .Words => .Characters, .Characters => .Minutes, .Minutes => .Words }
-        .Blink | .SaveDue | .ProofDue | .Proofed | .NoticeDone | .Summon | .Swabbed | .Away | .ThumbnailReady | .Page { .. } => ()
+        .Blink | .SaveDue | .ProofDue | .Proofed | .NoticeDone | .Summon | .Close | .Reopen | .Swabbed | .Away | .ThumbnailReady | .Page { .. } => ()
     }
     s.caret_on = true
     s.blinks = 0
@@ -1499,18 +1506,8 @@ priv fn State.summon(mut s: State) needs { ui.WindowHost, chum.Mac, std.sys.Fs, 
     s.shown = true
 }
 
-/// Handles what the runner doesn't pass on as messages: closing, quitting, and the Dock icon.
-/// Closing only puts the window away, so the shortcut keeps working. Command-Q quits.
+/// Handles what the runner doesn't pass on as messages.
 pub fn after_turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State) needs { ui.WindowHost, chum.Mac, std.sys.Fs, std.sys.Clock } {
-    for i in 0..r.ev_n {
-        let ev = r.ev_buf.get(i)
-        if ev.kind == ui.EV_REOPEN { s.shown = true }
-        if ev.kind != ui.engine.EV_QUIT { continue }
-        s.save()
-        if (ev.mods & ui.QUIT_APP) != 0 { r.request_quit(); continue }
-        s.shown = false
-        chum.Mac.hide()
-    }
     if s.quit { r.request_quit() }
     // Permission can arrive at any time, from System Settings.
     if s.gestures && !s.watching && chum.Mac.trusted() == 1 { s.watching = chum.Mac.gestures(1) == 1 }
@@ -1566,11 +1563,13 @@ pub fn State.ime(s: State) -> ui.ImeCursor {
 /// Declares the window and the timers it needs right now.
 pub fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
     sh.window_with(ui.app.MAIN, "Chum", ui.app.WindowSpec {
-        kind: .Standard { initial_size: s.first, min: .Some(ui.app.Size.new(s.min_w(), MIN_H)), close: .Hide, visible: s.shown }
+        kind: .Standard { initial_size: s.first, min: .Some(ui.Size.new(s.min_w(), MIN_H)), close: .Hide, visible: s.shown }
         theme: if s.light { .Light } else { .Dark }
         motion: if s.calm { .Reduced } else { .Full }
     })
     sh.on_change { info => .Window { info } }
+    sh.on_close(.Close)
+    sh.on_quit(.Run { cmd: .Quit })
     if s.focused && s.page_on && s.blinks < BLINKS && !s.buf.has_selection() && !s.block() { sh.at("blink", s.blink_at, .Blink) }
     if s.save_at is .Some(at) { sh.at("save", at, .SaveDue) }
     if s.notice is .Some(n) { sh.at("notice", n.until, .NoticeDone) }
