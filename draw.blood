@@ -467,7 +467,7 @@ priv fn draw_panel(s: State, mut v: ui.View<Msg>, c: Palette) {
                 } else {
                     let (_, tall) = list_size(s, n)
                     let clip = v.style(ui.Style { clip_children: true })
-                    let roll = v.spring("roll", s.roll, if s.roll_glide { ui.motion.SWIFT } else { DIRECT })
+                    let roll = v.spring("roll", s.roll, if s.roll_glide { motion.SWIFT } else { DIRECT })
                     v.rect("gap", ui.Box { h: .Fixed(6.0) })
                     v.stack("list", ui.Box { h: .Fixed(tall), style: clip }) { mut v =>
                         v.describe(ui.SELECTED, picked_name(s))
@@ -499,18 +499,19 @@ priv fn spoken(s: State) -> str {
 pub fn draw(s: State, mut v: ui.View<Msg>) {
     let c = palette(s.light)
     let leaf = leaf_palette(s)
-    let scroll = v.spring("scroll", s.scroll, if s.glide { ui.motion.GLIDE } else { DIRECT })
-    let read = v.spring("read", s.read, if s.glide { ui.motion.GLIDE } else { DIRECT })
-    let caret = v.spring("caret", if s.caret_on { 1.0 } else { 0.0 }, ui.motion.LEAD)
-    let chrome = v.spring("chrome", if s.chrome { 1.0 } else { 0.0 }, ui.motion.SETTLE)
-    let dimmed = v.spring("dimmed", if s.focus is .Off || s.buf.has_selection() { 0.0 } else { 1.0 }, ui.motion.SETTLE)
-    let slid = v.spring("sidebar", s.side_w(), if s.side_slides { ui.motion.SETTLE } else { DIRECT })
+    let scroll = v.spring("scroll", s.scroll, if s.glide { motion.GLIDE } else { DIRECT })
+    let read = v.spring("read", s.read, if s.glide { motion.GLIDE } else { DIRECT })
+    let caret = v.spring("caret", if s.caret_on { 1.0 } else { 0.0 }, motion.LEAD)
+    let chrome = v.spring("chrome", if s.chrome { 1.0 } else { 0.0 }, motion.SETTLE)
+    let dimmed = v.spring("dimmed", if s.focus is .Off || s.buf.has_selection() { 0.0 } else { 1.0 }, motion.SETTLE)
+    let slid = v.spring("sidebar", s.side_w(), if s.side_slides { motion.SETTLE } else { DIRECT })
     let side = if s.side_slides { std.f32.round(slid) } else { s.side_w() }
     // A window that just changed size is still drawn once at its old width, so go by ours.
     let room = s.w - side
     let at = panes(s.mode, room)
     let g = geo(at.source, v.height(), s.size)
     v.key(.Hotkey { id: SUMMON }, ui.Mods {}, .Summon)
+    v.key(.Hotkey { id: REOPENED }, ui.Mods {}, .Reopen)
     v.key(.Hotkey { id: SWABBED }, ui.Mods {}, .Swabbed)
     v.key(.Hotkey { id: DROPPED }, ui.Mods {}, .Dropped)
     v.key(.Hotkey { id: THUMBNAIL_READY }, ui.Mods {}, .ThumbnailReady)

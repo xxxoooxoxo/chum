@@ -12,7 +12,7 @@ Your notes are plain `.md` files in one folder. Chum has no account and no netwo
 
 ## Install
 
-There is no prebuilt download, so you build Chum yourself. You need an Apple silicon Mac with macOS 15 or later, the Xcode command line tools, and [Blood 0.0.19](https://github.com/anomalyco/blood/releases/tag/v0.0.19).
+There is no prebuilt download, so you build Chum yourself. You need an Apple silicon Mac with macOS 15 or later, the Xcode command line tools, and [Blood 0.0.26](https://github.com/anomalyco/blood/releases/tag/v0.0.26).
 
 ```sh
 git clone https://github.com/xxxoooxoxo/Chum.git
@@ -106,7 +106,7 @@ Chum displays standalone links into this folder as previews. Links inside code f
 
 ## Verification
 
-Use Blood 0.0.19 on an Apple silicon Mac. Run `blood test` for the entire suite and `blood check` for the application entry point. The headless tests use temporary notes. Set `CHUM_SHOTS` to an existing directory for rendered window snapshots. Set `CHUM_TEST_PHOTO` to an existing local image to exercise a larger input.
+Use Blood 0.0.26 on an Apple silicon Mac. Run `blood test` for the entire suite and `blood check` for the application entry point. The headless tests use temporary notes. Set `CHUM_SHOTS` to an existing directory for rendered window snapshots. Set `CHUM_TEST_PHOTO` to an existing local image to exercise a larger input.
 
 ```sh
 blood test

@@ -122,6 +122,27 @@ test "typing, focus mode and autosave work through the window" {
     }
 }
 
+test "closing puts the window away, reopening brings it back, and Command-Q quits" {
+    provide { std.sys.Host, ui.WindowHost, chum.Mac } {
+        let tmp = std.r#test.TempDir.with_prefix("chum-close")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.path.join(tmp.path(), "notes")
+        seed(dir)?
+        let g = rig(dir, "")
+        assert g.s.shown
+        post(g, ui.engine.EV_QUIT, 0, 0, 0)
+        run_for(mut g, 60)
+        assert !g.s.shown && !g.s.quit && !g.r.should_exit()
+        post(g, ui.engine.EV_HOTKEY, 0, REOPENED.to_i64(), 0)
+        run_for(mut g, 60)
+        assert g.s.shown
+        post(g, ui.engine.EV_QUIT, ui.QUIT_APP.to_u64(), 0, 0)
+        run_for(mut g, 60)
+        assert g.s.quit && g.r.should_exit()
+        g.r.close()
+    }
+}
+
 test "the notes pop-up finds, opens, pins and starts notes" {
     provide { std.sys.Host, ui.WindowHost, chum.Mac } {
         let tmp = std.r#test.TempDir.with_prefix("chum")?
