@@ -162,7 +162,8 @@ test "weird filenames, zero byte files, and attached Markdown are safe and porta
             let result = store(dir, from)
             assert result is .Some(_)
             if result is .Some(doc) {
-                assert !doc.image && valid_name(doc.name) && !doc.markdown().contains("\n")
+                // Only a video goes in the way a picture does.
+                assert doc.image == (original == "🎥.mov") && valid_name(doc.name) && !doc.markdown().contains("\n")
                 assert parse(doc.markdown()) == .Some(doc.clone())
                 assert std.sys.Fs.read("$dir/Attachments/${doc.name}")?.is_empty()
             }

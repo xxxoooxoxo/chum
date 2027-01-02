@@ -9,11 +9,12 @@
 extern uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b);
 // The library's event kinds, and the `Hotkey` ids that app.blood gives this file's messages.
 enum { EV_DOWN = 4, EV_UP = 5, EV_HOTKEY = 11, RIGHT_BUTTON = 1 << 16 };
-enum { HOTKEY_SUMMON = 1, HOTKEY_SWABBED = 2, HOTKEY_PROOFED = 5, HOTKEY_REOPENED = 6, HOTKEY_SPREAD = 7, HOTKEY_PINCHED = 8 };
+enum { HOTKEY_SUMMON = 1, HOTKEY_SWABBED = 2, HOTKEY_PROOFED = 5, HOTKEY_REOPENED = 6, HOTKEY_SPREAD = 7, HOTKEY_PINCHED = 8, HOTKEY_ON_TOP = 9 };
 extern void chum_install_drops(NSWindow *, uint64_t);
 extern BOOL chum_paste_has_file(NSPasteboard *);
 static NSWindow *note_window(void);
 static uint32_t g_on_top = 0, g_full = 0;
+static NSMenuItem *g_on_top_item;
 // How many of Chum's own size changes are under way, the window's height, and the last height that
 // came from anywhere else.
 static uint32_t g_sizing = 0;
@@ -238,7 +239,7 @@ uint32_t chum_mac_menu(float x, float y, const uint8_t *guesses, size_t len, uin
         add(@"Cut", 12, (flags & 2u) != 0);
         add(@"Copy", 13, (flags & 2u) != 0);
         add(@"Paste", 14, has_text || chum_paste_has_file(NSPasteboard.generalPasteboard));
-        add(@"Attach Images or Files…", 16, YES);
+        add(@"Attach Images, Videos or Files…", 16, YES);
         [menu addItem:NSMenuItem.separatorItem];
         add(@"Check Spelling While Typing", 15, YES).state = (flags & 4u) ? NSControlStateValueOn : NSControlStateValueOff;
         [menu popUpMenuPositioningItem:nil atLocation:at inView:view];
@@ -263,7 +264,7 @@ void chum_mac_watch_right_clicks(uint64_t host) {
     [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidUnhideNotification object:NSApp queue:nil
         usingBlock:^(NSNotification *n) { (void)n; (void)blood_ui_post_event(g_host, EV_HOTKEY, 0, HOTKEY_REOPENED, 0); }];
     [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskRightMouseDown handler:^NSEvent *(NSEvent *e) {
-        if (e.window != note || note.attachedSheet) return e;
+        if (e.window != note) return e;
         NSView *view = e.window.contentView;
         if (!view) return e;
         NSPoint p = [view convertPoint:e.locationInWindow fromView:nil];
@@ -372,6 +373,7 @@ void chum_mac_float(uint32_t on) {
     @autoreleasepool {
         NSWindow *w = note_window();
         g_on_top = on;
+        g_on_top_item.state = on ? NSControlStateValueOn : NSControlStateValueOff;
         // A window that fills the screen can't float; this is put right when it comes back.
         if (!w || g_full) return;
         w.level = on ? NSFloatingWindowLevel : NSNormalWindowLevel;
@@ -407,16 +409,17 @@ void chum_mac_toggle_full_screen(void) {
     }
 }
 
-@interface ChumFullScreen : NSObject
+@interface ChumMenus : NSObject
 @end
-@implementation ChumFullScreen
-- (void)toggle:(id)sender { (void)sender; chum_mac_toggle_full_screen(); }
+@implementation ChumMenus
+- (void)fullScreen:(id)sender { (void)sender; chum_mac_toggle_full_screen(); }
+- (void)onTop:(id)sender { (void)sender; (void)blood_ui_post_event(g_host, EV_HOTKEY, 0, HOTKEY_ON_TOP, 0); }
 @end
 
 static void watch_full_screen(NSWindow *note) {
-    static ChumFullScreen *target;
+    static ChumMenus *target;
     if (!note || target) return;
-    target = [ChumFullScreen new];
+    target = [ChumMenus new];
     NSNotificationCenter *all = NSNotificationCenter.defaultCenter;
     [all addObserverForName:NSWindowWillEnterFullScreenNotification object:note queue:nil usingBlock:^(NSNotification *n) { (void)n; g_full = 1; }];
     void (^back)(NSNotification *) = ^(NSNotification *n) { (void)n; g_full = 0; chum_mac_float(g_on_top); };
@@ -433,9 +436,15 @@ static void watch_full_screen(NSWindow *note) {
     for (NSMenuItem *menu in NSApp.mainMenu.itemArray) for (NSMenuItem *item in menu.submenu.itemArray) {
         if (item.action != @selector(toggleFullScreen:)) continue;
         item.target = target;
-        item.action = @selector(toggle:);
+        item.action = @selector(fullScreen:);
         item.title = @"Full Screen";
     }
+    NSMenuItem *top = [[NSMenuItem alloc] initWithTitle:@"Keep on Top" action:@selector(onTop:) keyEquivalent:@"t"];
+    top.keyEquivalentModifierMask = NSEventModifierFlagCommand | NSEventModifierFlagControl;
+    top.target = target;
+    [NSApp.windowsMenu insertItem:top atIndex:0];
+    [NSApp.windowsMenu insertItem:NSMenuItem.separatorItem atIndex:1];
+    g_on_top_item = top;
 }
 
 // The tallest the note may grow by itself, or 0 with no window.
@@ -568,14 +577,23 @@ uint32_t chum_mac_live_resizing(void) {
     return g_edges ? 1u : 0u;
 }
 
-// The trackpad. Two fingers that start on the bar along the top, or anywhere with Option held, carry
-// the window. Anywhere else they scroll the note. Pinching changes the size of the text.
+// The trackpad. Two fingers carry the window, unless what's under them can scroll and they start out
+// up or down. On the bar along the top, or with Option held, they always carry it. Pinching changes
+// the size of the text.
 static const CGFloat BAR = 38.0; // As in app.blood.
 // How much of a pinch makes the text one point bigger or smaller.
 static const CGFloat PINCH_STEP = 0.06;
 static BOOL g_carrying = NO;
+// Whether there's anything to scroll, whether this swipe is still to be decided, and its way so far.
+static uint32_t g_scrolls = 0;
+static BOOL g_deciding = NO;
+static NSPoint g_way;
+// How far a swipe goes before it's plain which way it's heading.
+static const CGFloat HEADING = 5.0;
 // Where the fingers have pulled the pointer to, and how far it is from the window's top left corner.
 static NSPoint g_pull, g_hold;
+
+void chum_mac_scrolls(uint32_t on) { g_scrolls = on; }
 
 static NSScreen *screen_at(NSPoint p) {
     for (NSScreen *s in NSScreen.screens) if (NSMouseInRect(p, s.frame, NO)) return s;
@@ -605,7 +623,7 @@ static void carry(NSWindow *w, CGFloat dx, CGFloat dy) {
 static BOOL took_touch(NSEvent *e) {
     if (e.type != NSEventTypeScrollWheel && e.type != NSEventTypeMagnify) return NO;
     NSWindow *note = note_window();
-    if (!note || e.window != note || note.attachedSheet) return NO;
+    if (!note || e.window != note) return NO;
     if (e.type == NSEventTypeMagnify) {
         static CGFloat spread = 0;
         if (e.phase == NSEventPhaseBegan) spread = 0;
@@ -616,9 +634,20 @@ static BOOL took_touch(NSEvent *e) {
     }
     if (e.phase & (NSEventPhaseMayBegin | NSEventPhaseBegan)) {
         NSRect f = note.frame;
-        g_carrying = !g_full && ((e.modifierFlags & NSEventModifierFlagOption) || f.size.height - e.locationInWindow.y < BAR);
+        g_carrying = !g_full && (!g_scrolls || (e.modifierFlags & NSEventModifierFlagOption) || f.size.height - e.locationInWindow.y < BAR);
+        g_deciding = !g_full && !g_carrying;
+        g_way = NSZeroPoint;
         g_pull = NSEvent.mouseLocation;
         g_hold = NSMakePoint(g_pull.x - NSMinX(f), NSMaxY(f) - g_pull.y);
+    }
+    if (g_deciding && e.phase != NSEventPhaseNone) {
+        g_way.x += e.scrollingDeltaX;
+        g_way.y += e.scrollingDeltaY;
+        if (hypot(g_way.x, g_way.y) >= HEADING) {
+            g_deciding = NO;
+            // Nothing scrolls sideways. Leaning that way isn't enough, so reading never moves the window.
+            g_carrying = fabs(g_way.x) > fabs(g_way.y) * 1.5;
+        }
     }
     // A mouse wheel has no phases, and always scrolls.
     if (!g_carrying || (e.phase == NSEventPhaseNone && e.momentumPhase == NSEventPhaseNone)) return NO;
@@ -627,7 +656,8 @@ static BOOL took_touch(NSEvent *e) {
         CGFloat way = e.directionInvertedFromDevice ? 1.0 : -1.0;
         carry(note, e.scrollingDeltaX * way, -e.scrollingDeltaY * way);
     }
-    return YES;
+    // The library may have seen this swipe begin, so it hears that it's over.
+    return e.phase != NSEventPhaseEnded && e.phase != NSEventPhaseCancelled;
 }
 
 // Blood's window code takes scrolls straight off the queue, where an event monitor never sees them.

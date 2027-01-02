@@ -47,6 +47,8 @@ pub extern service Mac {
     fn toggle_full_screen() = "chum_mac_toggle_full_screen"
     /// While someone is dragging the window's edge, 2 if that can change its height and 1 if not.
     fn live_resizing() -> u32 = "chum_mac_live_resizing"
+    /// Whether anything in the window scrolls up and down. If not, any swipe moves the window.
+    fn scrolls(on: u32) = "chum_mac_scrolls"
     /// Shows or hides the red, yellow and green buttons.
     fn lights(on: u32) = "chum_mac_lights"
     /// Shows a file in Finder.
@@ -68,6 +70,9 @@ pub extern service Mac {
     fn file_info(host: u64, dir: [u8], name: [u8], image: u32, mut out: [u64]) -> u32 = "chum_mac_file_info"
     /// Takes a finished thumbnail (width, height, GPU handle), or cancels with host zero.
     fn take_thumbnail(host: u64, ticket: u64, mut out: [u64]) -> u32 = "chum_mac_take_thumbnail"
-    /// Preview in a dialog (1), reveal (2) or copy the file (3). Never launches a file.
+    /// Opens file `at` of `names`, one per line, in the viewer. `from` is where its picture is in the
+    /// window (left, top, width, height), or zeros. Returns 0 if the file can't be opened.
+    fn view(host: u64, dir: [u8], names: [u8], at: u64, from: [f32]) -> u32 = "chum_mac_view"
+    /// Reveals (2) or copies the file (3). Never launches a file.
     fn file_action(host: u64, dir: [u8], name: [u8], action: u32) -> u32 = "chum_mac_file_action"
 }

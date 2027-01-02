@@ -219,7 +219,8 @@ priv fn picture_node(s: State, mut v: ui.View<Msg>, card: Card, x: f32, y: f32, 
     v.row_at("picture", card.row, ui.Box { w: .Hug, h: .Fixed(bottom), align: .End, pad: ui.Insets { left: x, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         v.stack("crop", ui.Box { w: .Fixed(card.w), h: .Fixed(card.photo), style: clip }) { mut v =>
             v.image("image", ui.Size { w: card.w, h: card.photo }, ui.ImageId { raw: file.texture })
-            v.describe(0, "Image, ${card.link.label}")
+            v.describe(0, "${kind_of(card.link)}, ${card.link.label}")
+            if chum.media.is_video(card.link.name) { play_mark(mut v, card) }
         }
     }
 }

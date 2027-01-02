@@ -206,10 +206,53 @@ fn State.sync_files(mut s: State) -> bool needs { ui.WindowHost, chum.Mac } {
     changed
 }
 
+/// Where the picture of attachment `i` is in the window, or nowhere for a file without one.
+fn State.picture_spot(s: State, i: u64) -> ui.Rect {
+    let none = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    if !s.rendered() {
+        let g = s.metrics()
+        let c = s.laid.cards[i]
+        if c.photo == 0.0 { return none }
+        return ui.Rect.new(s.side_w() + g.left + (column(g) - c.w) * 0.5, TOP + c.top + 10.0 - s.scroll, c.w, c.photo)
+    }
+    let r = s.leaf.rows
+    let n: u64 = 0
+    for line in 0..s.leaf.sheet.lines.len() {
+        if !(s.leaf.sheet.lines[line].plan.kind is .File) { continue }
+        if n < i { n += 1; continue }
+        let .Some(c) = leaf_file(s, r, line) else { return none }
+        if c.photo == 0.0 { return none }
+        return ui.Rect.new(s.side_w() + panes(s.mode, s.page_w()).x + r.left, TOP + c.top - s.read, c.w, c.photo)
+    }
+    none
+}
+
+/// Opens attachment `i` in the viewer. The note's other pictures and videos are an arrow key away.
+fn State.view_card(mut s: State, i: u64) needs { ui.WindowHost, chum.Mac, std.sys.Fs, std.sys.Clock } {
+    s.save()
+    let names: str = ""
+    let at: u64 = 0
+    let n: u64 = 0
+    let alone = !s.laid.cards[i].link.image
+    for j in 0..s.laid.cards.len() {
+        let link = s.laid.cards[j].link
+        if (alone && j != i) || (!alone && !link.image) { continue }
+        if j == i { at = n }
+        if n > 0 { names.push("\n") }
+        names.push(link.name)
+        n += 1
+    }
+    let r = s.picture_spot(i)
+    if chum.Mac.view(s.host, s.dir, names, at, [r.x, r.y, r.w, r.h]) == 0 {
+        s.tell("Can’t access this file")
+        s.reset_files = true
+    }
+}
+
 fn State.file_command(mut s: State, action: u32) needs { ui.WindowHost, chum.Mac, std.sys.Fs, std.sys.Clock } {
     let .Some(i) = s.selected_card() else { s.tell("Select a file first"); return }
+    if action == 1 { s.view_card(i); return }
     let name = s.laid.cards[i].link.name.clone()
-    if action == 1 { s.save() }
     if chum.Mac.file_action(s.host, s.dir, name, action) == 0 {
         s.tell("Can’t access this file")
         s.reset_files = true

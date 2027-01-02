@@ -19,6 +19,12 @@ pub fn valid_name(name: str) -> bool {
     true
 }
 
+/// Whether a file is a video that macOS can play.
+pub fn is_video(name: str) -> bool {
+    for end in [".mov", ".mp4", ".m4v"] { if std.text.ascii_lower_str(name).ends_with(end) { return true } }
+    false
+}
+
 pub fn Link.markdown(link: Link) -> str {
     let lead = if link.image { "!" } else { "" }
     let label = link.label.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]").replace("\r", " ").replace("\n", " ")
@@ -79,5 +85,6 @@ pub fn store(dir: str, path: str) -> Option<Link> needs { chum.Mac } {
     let decoded = try std.json.decode<Link>(std.text.from_utf8_lossy(out[0..n]))
     let .Ok(link) = decoded else { return .None }
     if !valid_name(link.name) { return .None }
-    .Some(link.clone())
+    // A video is embedded as a picture is, and shows a still.
+    .Some(Link { image: link.image || is_video(link.name), ..link.clone() })
 }

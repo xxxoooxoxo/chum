@@ -308,7 +308,7 @@ func moved() throws {
     try expect("reopened from relative links", try frame().height >= 480)
     try press(126, .maskCommand, 0.5)
     try click(140, 176)
-    try press(49, [], 0.8)
+    settle(0.5)
     try expect("moved image previews", hasPreview())
     try press(53, [], 0.45)
     try click(140, 406, count:2)
@@ -329,12 +329,18 @@ func attribute(_ e: AXUIElement, _ name: String) -> CFTypeRef? {
     var value: CFTypeRef?
     return AXUIElementCopyAttributeValue(e, name as CFString, &value) == .success ? value : nil
 }
-/// Whether a preview is open as a dialog on the note, rather than as a window of its own.
-func hasPreview() -> Bool {
+/// The viewer's window, if it's open.
+func viewer() -> AXUIElement? {
     let ws = attribute(AXUIElementCreateApplication(pid), kAXWindowsAttribute) as? [AXUIElement] ?? []
-    return ws.contains { w in
-        (attribute(w, kAXChildrenAttribute) as? [AXUIElement] ?? []).contains { attribute($0, kAXRoleAttribute) as? String == kAXSheetRole }
-    }
+    return ws.first { attribute($0, kAXIdentifierAttribute) as? String == "viewer" }
+}
+func hasPreview() -> Bool { viewer() != nil }
+func viewerFrame() throws -> CGRect {
+    guard let w = viewer(), let at = attribute(w, kAXPositionAttribute), let by = attribute(w, kAXSizeAttribute) else { throw Stop.failed("No viewer") }
+    var p = CGPoint.zero, s = CGSize.zero
+    AXValueGetValue(at as! AXValue, .cgPoint, &p)
+    AXValueGetValue(by as! AXValue, .cgSize, &s)
+    return CGRect(origin: p, size: s)
 }
 
 func setting(_ key: String) -> Int? {
@@ -498,6 +504,65 @@ func pinch(_ by: Double, at pt: CGPoint) throws {
     settle(0.4)
 }
 
+/// Needs clip.mp4 from this folder beside the driver.
+func viewing() throws {
+    func title() -> String { viewer().flatMap { attribute($0, kAXTitleAttribute) as? String } ?? "" }
+    func near(_ a: CGSize, _ b: CGSize) -> Bool { abs(a.width - b.width) < 2 && abs(a.height - b.height) < 2 }
+    let room = NSScreen.screens[0].visibleFrame
+    try expect("the note floats", windows().first?.0 == 3)
+    try press(17, [.maskCommand, .maskControl], 0.5)
+    try expect("Control-Command-T stops it floating", windows().first?.0 == 0 && setting("on_top") == 0)
+    try press(17, [.maskCommand, .maskControl], 0.5)
+    try expect("and floats it again", windows().first?.0 == 3 && setting("on_top") == 1)
+    let clip = file("clip.mp4")
+    if !FileManager.default.fileExists(atPath: clip.path) { try FileManager.default.copyItem(at: root.appendingPathComponent("clip.mp4"), to: clip) }
+    try press(125, .maskCommand)
+    try setBoard([file("Cover.png") as NSURL, clip as NSURL, file("Map.pdf") as NSURL, file("Ridge.jpg") as NSURL])
+    try paste()
+    settle(0.6)
+    try expect("a video goes in as a picture does", read().contains("\n![clip.mp4](Attachments/clip.mp4)\n") && same("clip.mp4", "clip.mp4"))
+    try press(126, .maskCommand, 0.5)
+    let at = CGPoint(x: 140, y: 150)
+    try click(at.x, at.y)
+    settle(0.5)
+    let first = try viewerFrame()
+    try expect("one click opens a picture, large", first.height > room.height * 0.8 && title() == "1 of 3")
+    try press(124, [], 0.5)
+    try expect("the right arrow goes to the video, in the same window", try title() == "2 of 3" && viewerFrame() == first)
+    try press(49, [], 0.3)
+    try expect("Space pauses a video and leaves it open", title() == "2 of 3")
+    try swipe(-200, 0, at: CGPoint(x: first.midX, y: first.midY))
+    try expect("one swipe goes on by one, past the document", title() == "3 of 3")
+    try swipe(200, 0, at: CGPoint(x: first.midX, y: first.midY))
+    try press(123, [], 0.3)
+    try expect("and back to the start", title() == "1 of 3")
+    try press(123, [], 0.3)
+    try expect("where it stops", title() == "1 of 3")
+    // Its corner drags, and the size lasts.
+    var pt = CGPoint(x: first.maxX - 2, y: first.maxY - 2)
+    for (type, step) in [(CGEventType.mouseMoved, 0), (.leftMouseDown, 0)] + Array(repeating: (.leftMouseDragged, 1), count: 12) + [(.leftMouseUp, 0)] {
+        pt.x -= CGFloat(step * 20); pt.y -= CGFloat(step * 15)
+        CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: pt, mouseButton: .left)?.post(tap: .cghidEventTap)
+        settle(0.04)
+    }
+    settle(0.3)
+    let chosen = try viewerFrame().size
+    try expect("its corner resizes it", chosen.width < first.width - 150 && chosen.height < first.height - 100)
+    try press(53, [], 0.5)
+    try expect("Escape closes it, and the note has the keyboard", !hasPreview() && app.isActive)
+    let f = try frame()
+    try click(at.x, at.y, count: 2)
+    settle(0.6)
+    try expect("a double-click opens it once, at the size it was given", try near(viewerFrame().size, chosen))
+    try press(124, [], 0.4)
+    try expect("and the keys still go to it", title() == "2 of 3")
+    let back = CGPoint(x: f.minX + 90, y: f.minY + 15)
+    try checkTarget(back)
+    for type: CGEventType in [.mouseMoved, .leftMouseDown, .leftMouseUp] { CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: back, mouseButton: .left)?.post(tap: .cghidEventTap); settle(0.05) }
+    settle(0.5)
+    try expect("going back to the note closes it", !hasPreview())
+}
+
 func trackpad() throws {
     func near(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) < 3 }
     func spot(_ x: CGFloat, _ y: CGFloat) throws -> CGPoint { let f = try frame(); return CGPoint(x: f.minX + x, y: f.minY + y) }
@@ -516,9 +581,23 @@ func trackpad() throws {
     try expect("a second swipe carries on from there", try moved(a, -120, -60))
     a = try frame()
     try swipe(100, 80, at: spot(200, 110))
-    try expect("over the note, two fingers leave the window alone", try moved(a, 0, 0))
-    try swipe(300, 100, at: spot(200, 110), .maskAlternate)
-    try expect("with Option held, they carry it", try moved(a, 300, 100))
+    try expect("with nothing to scroll, they do anywhere", try moved(a, 100, 80))
+    try press(125, .maskCommand)
+    try setBoard([String(repeating: "A line of a long note.\n", count: 120) as NSString])
+    try paste()
+    try press(126, .maskCommand, 0.5)
+    a = try frame()
+    try swipe(0, -200, at: spot(200, 110))
+    try expect("a long note scrolls instead", try moved(a, 0, 0))
+    try swipe(200, 0, at: spot(200, 110))
+    let b = try frame()
+    try expect("unless they start out sideways", b.minX > a.minX + 150 && b.minY == a.minY)
+    try press(6, .maskCommand, 0.9)
+    try expect("the long text is gone again", read() == words)
+    try manage(CGSize(width: a.width, height: 176))
+    a = try frame()
+    try swipe(-300, 100, at: spot(200, 110), .maskAlternate)
+    try expect("with Option held, they carry it", try moved(a, -300, 100))
     a = try frame()
     try swipe(0, -900, at: spot(200, 110), .maskAlternate)
     let top = NSScreen.screens[0].frame.maxY - NSScreen.screens[0].visibleFrame.maxY
@@ -656,7 +735,7 @@ func formats() throws {
     try expect("PDF from a file URL is a document", read().hasSuffix("[Map.pdf](Attachments/Map.pdf)\n") && same("Map.pdf","Map.pdf"))
     try press(51, [], 0.25)
     try press(49, [], 0.9)
-    try expect("PDF opens in a dialog", hasPreview())
+    try expect("PDF opens in the viewer", hasPreview())
     try press(53, [], 0.35)
     try press(6, .maskCommand, 0.8)
     try expect("preview preserves history", read() == initial)
@@ -713,7 +792,7 @@ func reopen() throws {
     for i in 1...4 {
         try click(140, 262, count: 2)
         settle(0.5)
-        try expect("double-click opens the picture in a dialog \(i)", hasPreview())
+        try expect("double-click opens the picture and leaves it open \(i)", hasPreview())
         try press(53, [], 0.45)
         try expect("Escape returns to the note \(i)", !hasPreview() && !windows().isEmpty && app.isActive)
     }
@@ -753,12 +832,16 @@ func previews() throws {
     let multiple = read()
     try press(126, .maskCommand, 0.5)
     try click(130, 152)
-    try press(49, [], 0.9)
-    try expect("Space on image opens the dialog", hasPreview())
+    settle(0.5)
+    try expect("one click on an image opens it", hasPreview())
     try press(53, [], 0.45)
     try expect("Escape closes only preview", !hasPreview() && app.isActive && !app.isTerminated && !windows().isEmpty)
+    try press(49, [], 0.9)
+    try expect("the image stays selected, so Space opens it again", hasPreview())
+    try press(49, [], 0.45)
+    try expect("and closes it", !hasPreview())
     try click(110, 302, count: 2)
-    try expect("double-click on attached document opens the dialog", hasPreview())
+    try expect("double-click on attached document opens it", hasPreview())
     try press(49, [], 0.45)
     try expect("Space dismisses the document", !hasPreview() && read() == multiple)
     try press(51, [], 0.8)
@@ -793,7 +876,19 @@ final class DragSource: NSView, NSDraggingSource {
     }
 }
 
-func dragFiles(_ raw: Bool) throws {
+/// A video that's only written once it's dropped, with a still beside it, as Photos may offer one.
+final class Promise: NSFilePromiseProvider, NSFilePromiseProviderDelegate {
+    func filePromiseProvider(_ p: NSFilePromiseProvider, fileNameForType type: String) -> String { "Trip.mp4" }
+    func filePromiseProvider(_ p: NSFilePromiseProvider, writePromiseTo url: URL, completionHandler: @escaping (Error?) -> Void) {
+        do { try FileManager.default.copyItem(at: root.appendingPathComponent("clip.mp4"), to: url); completionHandler(nil) } catch { completionHandler(error) }
+    }
+    override func writableTypes(for board: NSPasteboard) -> [NSPasteboard.PasteboardType] { super.writableTypes(for: board) + [.png] }
+    override func pasteboardPropertyList(forType type: NSPasteboard.PasteboardType) -> Any? {
+        type == .png ? try? Data(contentsOf: file("Coast.png")) : super.pasteboardPropertyList(forType: type)
+    }
+}
+
+func dragFiles(_ raw: Bool, promised: Bool = false) throws {
     try press(126, .maskCommand, 0.65)
     let f = try frame()
     let screenHeight = NSScreen.screens[0].frame.maxY
@@ -806,7 +901,12 @@ func dragFiles(_ raw: Bool) throws {
     let panel = NSPanel(contentRect: CGRect(x: from.x - 38, y: screenHeight - from.y - 32, width: 76, height: 64),
                         styleMask: [.borderless,.nonactivatingPanel], backing: .buffered, defer: false)
     let view = DragSource(frame: panel.contentView!.bounds)
-    if raw {
+    let promise = Promise()
+    if promised {
+        promise.fileType = "public.mpeg-4"
+        promise.delegate = promise
+        view.items = [promise]
+    } else if raw {
         let item = NSPasteboardItem()
         item.setData(try Data(contentsOf: file("Coast.png")), forType: .png)
         view.items = [item]
@@ -863,7 +963,9 @@ func dragFiles(_ raw: Bool) throws {
     pump(2.2)
     try expect("AppKit accepted a copy drag", view.result == .copy)
     let added = read()
-    if raw {
+    if promised {
+        try expect("a promised video arrives whole, not as its still", added.contains("![Trip.mp4](Attachments/Trip.mp4)") && !added.contains(".png") && same("clip.mp4", "Trip.mp4"))
+    } else if raw {
         try expect("image data dropped at the intended paragraph", added.contains("Friday\n![Pasted Image.png]("))
         try expect("drop did not overwrite earlier image", same("Coast.png","Pasted-Image-2.png"))
     } else {
@@ -900,6 +1002,7 @@ func drive() throws {
         case "resizing": try resizing()
         case "edges": try edges()
         case "trackpad": try trackpad()
+        case "viewer": try viewing()
         case "vim": try vim()
         case "preview": try previews()
         case "picker": try picker()
@@ -910,6 +1013,9 @@ func drive() throws {
         case "reopen": try reopen()
         case "drag": try dragFiles(false)
         case "rawdrag": try dragFiles(true)
+        case "promise":
+            if !FileManager.default.fileExists(atPath: file("clip.mp4").path) { try FileManager.default.copyItem(at: root.appendingPathComponent("clip.mp4"), to: file("clip.mp4")) }
+            try dragFiles(false, promised: true)
         case "quit":
             try guardFocus()
             guard app.terminate() else { throw Stop.failed("Could not terminate test app") }
