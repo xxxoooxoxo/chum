@@ -74,6 +74,13 @@ Chum remembers whether the sidebar is open.
 
 The window grows and shrinks with the note. To give it more height, drag its edge or use a window manager. The note is laid out again as you drag. It keeps at least that height, and still grows when the note needs more room. If you make the window shorter than the note, it keeps that height and scrolls. To go back to following the note, press ⌘K and choose **Fit Window to Note**.
 
+## Trackpad
+
+- To move the window, swipe with two fingers on the bar along its top. To move it from anywhere in the window, hold **Option** while you swipe. Other two-finger swipes scroll the note.
+- To change the text size, pinch. Move two fingers apart for bigger text or together for smaller text. The size goes from 12 to 32 points, the same range as **⌘+** and **⌘−**.
+
+The pointer moves with the window, so you can swipe again to keep going. The window can't go under the menu bar. To reach a monitor above, keep swiping up.
+
 ## Swab text from other apps
 
 Select text in any app and double-tap the left **Shift** key. Chum swabs the text into a note called Bucket, as a task, without leaving the app you are in. Double-tap the right **Shift** key to show or hide Chum.

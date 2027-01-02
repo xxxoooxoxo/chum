@@ -450,6 +450,90 @@ func edges() throws {
     try expect("clicks go to the note again afterwards", read() != before && read().count == before.count + 1)
 }
 
+/// Two fingers on the trackpad, moving `dx`, `dy` points in steps and then lifting, with the glide macOS adds after.
+func swipe(_ dx: CGFloat, _ dy: CGFloat, at pt: CGPoint, _ flags: CGEventFlags = []) throws {
+    try guardFocus()
+    try checkTarget(pt)
+    CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: .left)?.post(tap: .cghidEventTap)
+    settle(0.2)
+    // Apple doesn't name these fields: 99 is the phase, 123 the glide's phase, and 137 natural scrolling.
+    func send(_ x: CGFloat, _ y: CGFloat, _ phase: Int64, _ glide: Int64) {
+        let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: Int32(y), wheel2: Int32(x), wheel3: 0)!
+        e.flags = flags
+        e.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
+        for (field, value) in [(99, phase), (123, glide), (137, 1)] { e.setIntegerValueField(CGEventField(rawValue: UInt32(field))!, value: value) }
+        e.post(tap: .cghidEventTap)
+        settle(0.012)
+    }
+    send(0, 0, 1, 0)
+    for _ in 0..<20 { send(dx / 20, dy / 20, 2, 0) }
+    send(0, 0, 4, 0)
+    for i in 0..<6 { send(dx / 20, dy / 20, 0, i == 0 ? 1 : 2) }
+    send(0, 0, 0, 3)
+    settle(0.4)
+}
+
+/// Two fingers moving apart (`by` over 0) or together.
+func pinch(_ by: Double, at pt: CGPoint) throws {
+    try guardFocus()
+    try checkTarget(pt)
+    CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: pt, mouseButton: .left)?.post(tap: .cghidEventTap)
+    settle(0.2)
+    guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]],
+          let number = list.first(where: { $0["kCGWindowOwnerPID"] as? Int32 == pid && $0["kCGWindowLayer"] as? Int == 3 })?["kCGWindowNumber"] as? Int64
+        else { throw Stop.failed("No editor window") }
+    // Nor these: 110 says the gesture is a pinch, 113 how far it went, and 132 its phase.
+    for (amount, phase) in [(0.0, 1)] + Array(repeating: (by / 20, 2), count: 20) + [(0.0, 4)] {
+        let e = CGEvent(source: nil)!
+        e.type = CGEventType(rawValue: 29)!
+        e.setIntegerValueField(CGEventField(rawValue: 110)!, value: 8)
+        e.setIntegerValueField(CGEventField(rawValue: 132)!, value: Int64(phase))
+        e.setDoubleValueField(CGEventField(rawValue: 113)!, value: amount)
+        // macOS doesn't pass made-up pinches on to the window under them, so name the window (51) and send it there.
+        e.setIntegerValueField(CGEventField(rawValue: 51)!, value: number)
+        e.location = pt
+        e.postToPid(pid)
+        settle(0.012)
+    }
+    settle(0.4)
+}
+
+func trackpad() throws {
+    func near(_ a: CGFloat, _ b: CGFloat) -> Bool { abs(a - b) < 3 }
+    func spot(_ x: CGFloat, _ y: CGFloat) throws -> CGPoint { let f = try frame(); return CGPoint(x: f.minX + x, y: f.minY + y) }
+    func moved(_ a: CGRect, _ dx: CGFloat, _ dy: CGFloat) throws -> Bool {
+        let b = try frame()
+        return near(b.minX, a.minX + dx) && near(b.minY, a.minY + dy) && b.size == a.size
+    }
+    let words = read()
+    var a = try frame()
+    try swipe(200, 160, at: spot(200, 15))
+    try expect("two fingers on the top bar carry the window, and it stops when they lift", try moved(a, 200, 160))
+    let pointer = CGEvent(source: nil)!.location
+    try expect("the pointer goes along", try near(pointer.x, frame().minX + 200) && near(pointer.y, frame().minY + 15))
+    a = try frame()
+    try swipe(-120, -60, at: pointer)
+    try expect("a second swipe carries on from there", try moved(a, -120, -60))
+    a = try frame()
+    try swipe(100, 80, at: spot(200, 110))
+    try expect("over the note, two fingers leave the window alone", try moved(a, 0, 0))
+    try swipe(300, 100, at: spot(200, 110), .maskAlternate)
+    try expect("with Option held, they carry it", try moved(a, 300, 100))
+    a = try frame()
+    try swipe(0, -900, at: spot(200, 110), .maskAlternate)
+    let top = NSScreen.screens[0].frame.maxY - NSScreen.screens[0].visibleFrame.maxY
+    try expect("it stops under the menu bar", try near(frame().minY, top) && near(frame().minX, a.minX))
+    a = try frame()
+    try swipe(0, 120, at: spot(200, 110), .maskAlternate)
+    try expect("and comes away again", try moved(a, 0, 120))
+    let small = try frame()
+    try pinch(0.6, at: spot(200, 110))
+    try expect("moving two fingers apart makes the text bigger", try frame().height > small.height)
+    try pinch(-0.6, at: spot(200, 110))
+    try expect("moving them together puts it back", try frame().height == small.height)
+    try expect("none of this changes the note", read() == words)
+}
+
 func views() throws {
     let start = try frame()
     try press(126, .maskCommand, 0.3)
@@ -815,6 +899,7 @@ func drive() throws {
         case "views": try views()
         case "resizing": try resizing()
         case "edges": try edges()
+        case "trackpad": try trackpad()
         case "vim": try vim()
         case "preview": try previews()
         case "picker": try picker()

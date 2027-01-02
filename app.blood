@@ -39,6 +39,9 @@ priv const THUMBNAIL_READY: u32 = 4
 priv const PROOFED: u32 = 5
 /// The app was unhidden, by its Dock icon or any other way.
 priv const REOPENED: u32 = 6
+/// Two fingers moved apart on the trackpad, or together, far enough for the next text size.
+priv const SPREAD: u32 = 7
+priv const PINCHED: u32 = 8
 pub const SUMMON_KEY: u64 = 38
 pub const SUMMON_MODS: u64 = 12
 priv const NOTICE_NS: u64 = 8_000_000_000
@@ -184,6 +187,8 @@ pub enum Msg {
     /// The pointer moved, onto the text or off it: bring the title and footer back.
     Stir { text: bool }
     Scroll { x: f32, dy: f32 }
+    /// A pinch made the text bigger or smaller by this many points.
+    Pinch { by: f32 }
     Blink
     SaveDue
     ProofDue
@@ -1445,6 +1450,13 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { ui.Wi
             if leaf { s.read_to(s.read + dy) } else { s.scroll = std.f32.max(lo, std.f32.min(hi, s.scroll + dy)) }
             // Two pages side by side stay on the same part of the note.
             if s.mode is .Split { s.align(leaf, s.share(leaf) * g.h) }
+            return
+        }
+        .Pinch { by } => {
+            if s.focus is .Off { s.hold() }
+            s.size = std.num.clamp(s.size + by, 12.0, 32.0)
+            // Focus mode keeps the caret in one place instead.
+            if !(s.focus is .Off) { s.reveal(false) }
             return
         }
         .Window { info } => {
