@@ -518,6 +518,7 @@ pub fn draw(s: State, mut v: ui.View<Msg>) {
     v.key(.Hotkey { id: PROOFED }, ui.Mods {}, .Proofed)
     v.key(.Hotkey { id: SPREAD }, ui.Mods {}, .Pinch { by: 1.0 })
     v.key(.Hotkey { id: PINCHED }, ui.Mods {}, .Pinch { by: -1.0 })
+    v.key(.Hotkey { id: ON_TOP }, ui.Mods {}, .Run { cmd: .OnTop })
     // These also work while a pop-up's field has the keyboard.
     for ch in SHORTCUTS {
         let key = ui.KeyIn.Char { ch }
@@ -667,6 +668,18 @@ priv fn draw_frame(s: State, mut v: ui.View<Msg>, c: Palette, chrome: f32) {
     }
 }
 
+priv fn kind_of(link: chum.media.Link) -> str { if chum.media.is_video(link.name) { "Video" } else { "Image" } }
+
+/// The play button over a video's still.
+priv fn play_mark(mut v: ui.View<Msg>, card: Card) {
+    let disc = v.style(ui.Style { bg: .Some(rgb(0x000000).with_alpha(0.55)), radius: 24.0 })
+    v.row("play", ui.Box { w: .Fixed(card.w), h: .Fixed(card.photo), align: .Center, justify: .Center }) { mut v =>
+        v.row("disc", ui.Box { w: .Fixed(48.0), h: .Fixed(48.0), align: .Center, justify: .Center, style: disc }) { mut v =>
+            v.system_symbol("triangle", "play.fill", 28.0, 19.0, 0, .Color { color: rgb(0xffffff) })
+        }
+    }
+}
+
 /// A file or image at its actual scroll position. All targets use the same
 /// geometry as the editor, so the image never covers text or the find bar.
 priv fn paint_card(s: State, mut v: ui.View<Msg>, card: Card, g: Geo, c: Palette, y: f32, selected: bool, dimmed: f32) {
@@ -725,14 +738,15 @@ priv fn card_nodes(s: State, mut v: ui.View<Msg>, card: Card, g: Geo, c: Palette
             v.row_at("photo", card.row, ui.Box { w: .Hug, h: .Fixed(bottom), align: .End, pad }) { mut v =>
                 v.stack("crop", ui.Box { w: .Fixed(card.w), h: .Fixed(card.photo), style: clip }) { mut v =>
                     v.image("image", ui.Size { w: card.w, h: card.photo }, img)
-                    v.describe(0, "Image, ${card.link.label}")
+                    v.describe(0, "${kind_of(card.link)}, ${card.link.label}")
+                    if chum.media.is_video(card.link.name) { play_mark(mut v, card) }
                 }
             }
         }
     } else {
         let label = if missing { "File missing" } else { chum.media.size(file.bytes) }
         let pad = ui.Insets { left: x + 10.0, top: center - 14.0, right: 0.0, bottom: 0.0 }
-        let symbol = if missing { "exclamationmark.triangle" } else if card.link.image { "photo" }
+        let symbol = if missing { "exclamationmark.triangle" } else if chum.media.is_video(card.link.name) { "film" } else if card.link.image { "photo" }
             else if card.link.name.ends_with(".pdf") { "doc.richtext" }
             else if card.link.name.ends_with(".zip") { "doc.zipper" } else { "doc" }
         v.stack_at("file", card.row, ui.Box { w: .Hug, h: .Hug, pad }) { mut v =>

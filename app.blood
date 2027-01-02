@@ -42,6 +42,8 @@ priv const REOPENED: u32 = 6
 /// Two fingers moved apart on the trackpad, or together, far enough for the next text size.
 priv const SPREAD: u32 = 7
 priv const PINCHED: u32 = 8
+/// The Window menu's Keep on Top.
+priv const ON_TOP: u32 = 9
 pub const SUMMON_KEY: u64 = 38
 pub const SUMMON_MODS: u64 = 12
 priv const NOTICE_NS: u64 = 8_000_000_000
@@ -603,6 +605,14 @@ fn State.limits(s: State, g: Geo, rows: u64) -> (f32, f32) {
     if s.focus is .Off { (0.0, max) } else { (TOP - g.h * 0.45, std.f32.max(max, tall - g.h * 0.45)) }
 }
 
+/// Whether anything in the window scrolls up and down.
+fn State.can_scroll(s: State) -> bool {
+    if s.sidebar || !(s.panel is .None | .Find) { return true }
+    let (lo, hi) = s.limits(s.metrics(), s.laid.page.rows.len())
+    let (top, end) = s.read_limits()
+    (!(s.mode is .Read) && hi > lo) || (!(s.mode is .Write) && end > top)
+}
+
 /// Scrolls so the caret's row is comfortable: centred in focus mode, otherwise just in view.
 fn State.reveal(mut s: State, ease: bool) {
     // The rendered page is only up to date once this turn is over, so it scrolls then.
@@ -1090,7 +1100,13 @@ fn State.run(mut s: State, cmd: Cmd) needs { ui.WindowHost, chum.Mac, std.sys.Fs
         .Reveal => { s.save(); chum.Mac.reveal(s.path); return }
         // The window changes size between turns, so that one frame has both.
         .Sidebar => { s.side_due = true; return }
-        .OnTop => { s.on_top = !s.on_top; chum.Mac.float(if s.on_top { 1 } else { 0 }); s.remember(); return }
+        .OnTop => {
+            s.on_top = !s.on_top
+            chum.Mac.float(if s.on_top { 1 } else { 0 })
+            s.remember()
+            s.tell(if s.on_top { "Keep on Top is on" } else { "Keep on Top is off" })
+            return
+        }
         .Fit => {
             s.tall = if s.hugs() { s.h } else { MIN_H }
             s.fit = s.tall <= MIN_H
@@ -1398,7 +1414,8 @@ priv fn apply(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { ui.Wi
             if !extend && s.card_under(x, y) is .Some(i) {
                 s.buf.select_file(s.laid.page, s.laid.cards[i].row)
                 s.drag = .None
-                if clicks >= 2 { s.file_command(1) }
+                // One click opens a picture or a video. A file takes two.
+                if clicks >= 2 || s.laid.cards[i].link.image { s.view_card(i) }
             } else if clicks == 1 && !extend && s.box_under(x, y) is .Some(i) {
                 s.buf.toggle_box(i)
                 s.touched()
@@ -1534,6 +1551,7 @@ pub fn after_turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State) needs { 
     }
     let changed = s.typeset()
     if s.sync_files() || changed { r.invalidate(ui.app.MAIN); r.wake_now() }
+    chum.Mac.scrolls(if s.can_scroll() { 1 } else { 0 })
     let chosen = chum.Mac.chosen_height()
     if chosen > 0.0 && !s.full { s.choose_height(chosen) }
     if chum.Mac.live_resizing() < 2 && !s.full {

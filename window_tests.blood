@@ -997,3 +997,62 @@ test "a file moved or replaced outside Chum is refreshed on focus" {
         g.r.close()
     }
 }
+
+test "a video shows a still with a play button, on either page" {
+    provide { std.sys.Host, ui.WindowHost, chum.Mac } {
+        let tmp = std.r#test.TempDir.with_prefix("chum-video")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = std.path.join(tmp.path(), "Notes")
+        let src = std.path.join(tmp.path(), "clip.mp4")
+        std.sys.Fs.write(src, std.sys.Fs.read("tests/clip.mp4")?)?
+        let kept = chum.media.store(dir, src)
+        assert kept is .Some(k) && k.image && k.markdown() == "![clip.mp4](Attachments/clip.mp4)"
+        for mode in [0u64, 2] {
+            let g = preview_rig("# Trip\n\n![clip.mp4](Attachments/clip.mp4)\n\nAfter", 560, mode, 0, dir)?
+            wait_for_image(mut g, "clip.mp4")
+            run_for(mut g, 200)
+            let info = g.s.files.get("clip.mp4") ?? FileInfo {}
+            assert info.w == 320 && info.h == 180 && info.texture != 0
+            shot(g, "18-video-$mode")
+            let r = g.s.picture_spot(0)
+            assert r.w > 100.0 && std.f32.abs(r.w / r.h - 320.0 / 180.0) < 0.05
+            let width = g.s.w.to_u64() * 2
+            let size = width * g.s.h.to_u64() * 2 * 4
+            provide { std.mem.Arena } {
+                let pixels = std.slice.new<u8>(size, 0)
+                assert ui.WindowHost.read_pixels(g.s.host, mut pixels) != 0
+                // The clip starts black and turns orange, and the middle of the button is white.
+                let edge = (((r.y + r.h * 0.5) * 2.0).to_u64() * width + ((r.x + r.w * 0.2) * 2.0).to_u64()) * 4
+                assert pixels[edge + 2] > 200 && pixels[edge + 1] > 120 && pixels[edge] < 70
+                let middle = (((r.y + r.h * 0.5) * 2.0).to_u64() * width + ((r.x + r.w * 0.5) * 2.0).to_u64()) * 4
+                assert pixels[middle] > 230 && pixels[middle + 1] > 230 && pixels[middle + 2] > 230
+            }
+            g.r.close()
+        }
+    }
+}
+
+test "only a note with more to show keeps an up and down swipe" {
+    provide { std.sys.Host, ui.WindowHost, chum.Mac } {
+        let tmp = std.r#test.TempDir.with_prefix("chum-room")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let long: str = ""
+        for _ in 0..80 { long.push("A line of a long note.\n\n") }
+        for mode in [0u64, 2, 1] {
+            let g = preview_rig("# Short", 1000, mode, 0, tmp.path())?
+            assert !g.s.can_scroll()
+            key(g, 'k', 1)
+            run_for(mut g, 60)
+            assert g.s.can_scroll()
+            key(g, 27, 0)
+            run_for(mut g, 60)
+            assert !g.s.can_scroll()
+            g.r.close()
+            let h = preview_rig(long, 1000, mode, 0, tmp.path())?
+            h.s.choose_height(500.0)
+            run_for(mut h, 60)
+            assert h.s.can_scroll()
+            h.r.close()
+        }
+    }
+}

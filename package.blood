@@ -1,14 +1,14 @@
 /// Chum: a quiet Markdown notes window. Notes are plain `.md` files.
 Package {
     name: "chum"
-    version: "0.6.5"
+    version: "0.6.6"
     entry: "chum.main"
     ffi: Ffi {
         symbols: ["chum_mac_*"]
         macos: Link {
-            c_sources: ["mac.m", "attachments.m"]
+            c_sources: ["mac.m", "attachments.m", "viewer.m"]
             c_flags: ["-fobjc-arc", "-Wall", "-Wextra"]
-            frameworks: ["AppKit", "ApplicationServices", "Quartz", "ImageIO", "UniformTypeIdentifiers", "QuartzCore"]
+            frameworks: ["AppKit", "ApplicationServices", "Quartz", "ImageIO", "UniformTypeIdentifiers", "QuartzCore", "AVFoundation", "AVKit", "CoreMedia"]
         }
     }
     deps: [

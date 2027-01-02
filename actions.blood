@@ -23,7 +23,7 @@ priv fn actions(s: State) -> Vec<Action> {
         Action { name: "Browse Notes", keys: "⌘P", cmd: .Open { panel: .Notes } }
         Action { name: "Today’s Note", keys: "⌘T", cmd: .Today }
         Action { name: "Find in Note", keys: "⌘F", cmd: .Open { panel: .Find } }
-        Action { name: "Attach Images or Files…", keys: "⇧⌘A", cmd: .Attach }
+        Action { name: "Attach Images, Videos or Files…", keys: "⇧⌘A", cmd: .Attach }
         Action { name: if pinned { "Unpin Note" } else { "Pin Note" }, keys: "⇧⌘P", cmd: .Pin }
         Action { name: "Copy Open Tasks as List", keys: "⇧⌘C", cmd: .CopyTasks }
         Action { name: "Clear Finished Tasks", keys: "", cmd: .ClearDone }
@@ -35,7 +35,7 @@ priv fn actions(s: State) -> Vec<Action> {
         Action { name: "Preview Theme…", keys: "", cmd: .Open { panel: .Themes } }
         Action { name: "Full Screen", keys: "⌃⌘F", cmd: .FullScreen, on: .Some(s.full) }
         Action { name: "Focus Mode", keys: "⌘D", cmd: .Focus, on: .Some(!(s.focus is .Off)) }
-        Action { name: "Keep on Top", keys: "", cmd: .OnTop, on: .Some(s.on_top) }
+        Action { name: "Keep on Top", keys: "⌃⌘T", cmd: .OnTop, on: .Some(s.on_top) }
         Action { name: "Fit Window to Note", keys: "", cmd: .Fit, on: .Some(s.hugs()) }
         Action { name: "Check Spelling", keys: "", cmd: .Spelling, on: .Some(s.spelling) }
         Action { name: "Double-Tap Shift to Swab and Show", keys: "", cmd: .Gestures, on: .Some(s.gestures) }

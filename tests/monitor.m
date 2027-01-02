@@ -82,9 +82,11 @@ static BOOL touch(NSWindow *w, NSEventPhase phase, NSEventPhase glide, NSEventMo
 // Starts a swipe `down` points below the window's top edge and moves it by `x`, `y`. Says whether it was taken.
 static BOOL swipe(NSWindow *w, CGFloat down, NSEventModifierFlags keys, CGFloat x, CGFloat y) {
     g_pointer = NSMakePoint(NSMinX(w.frame) + 200, NSMaxY(w.frame) - down);
-    BOOL took = touch(w, NSEventPhaseBegan, 0, keys, 0, 0, 0);
+    (void)touch(w, NSEventPhaseBegan, 0, keys, 0, 0, 0);
+    BOOL took = YES;
     for (int i = 0; i < 20; i++) took &= touch(w, NSEventPhaseChanged, 0, keys, x / 20, y / 20, 0);
-    return took & touch(w, NSEventPhaseEnded, 0, keys, 0, 0, 0);
+    (void)touch(w, NSEventPhaseEnded, 0, keys, 0, 0, 0);
+    return took;
 }
 
 static void expect(const char *what, BOOL ok) {
@@ -101,8 +103,23 @@ static void check_swipes(NSWindow *w) {
     g_monitors = @[book];
     g_at = NSMakeRect(500, 400, 500, 428);
     NSRect a = w.frame;
-    expect("a swipe over the note is left to scroll it", !swipe(w, 200, 0, 50, 50) && NSEqualRects(w.frame, a));
-    expect("so is a mouse wheel, even with Option", !touch(w, 0, 0, opt, 0, 40, 0) && NSEqualRects(w.frame, a));
+    chum_mac_scrolls(1);
+    expect("a swipe over a long note is left to scroll it", !swipe(w, 200, 0, 0, 60) && NSEqualRects(w.frame, a));
+    expect("even one that leans sideways", !swipe(w, 200, 0, 60, 50) && NSEqualRects(w.frame, a));
+    (void)swipe(w, 200, 0, 100, 0);
+    expect("one that starts sideways carries the window", NSMinX(w.frame) - NSMinX(a) >= 90);
+    (void)touch(w, NSEventPhaseBegan, 0, 0, 0, 0, 0);
+    for (int i = 0; i < 4; i++) (void)touch(w, NSEventPhaseChanged, 0, 0, 5, 0, 0);
+    a = w.frame;
+    expect("and then goes any way", touch(w, NSEventPhaseChanged, 0, 0, 0, 30, 0) && NSMinY(w.frame) == NSMinY(a) - 30);
+    [w setFrameTopLeftPoint:NSMakePoint(500, 828)];
+    a = w.frame;
+    chum_mac_scrolls(0);
+    expect("with nothing to scroll, any swipe does", swipe(w, 200, 0, 0, 60) && NSEqualRects(w.frame, NSOffsetRect(a, 0, -60)));
+    [w setFrameTopLeftPoint:NSMakePoint(500, 828)];
+    a = w.frame;
+    chum_mac_scrolls(1);
+    expect("a mouse wheel scrolls, even with Option", !touch(w, 0, 0, opt, 0, 40, 0) && NSEqualRects(w.frame, a));
     expect("one on the top bar carries the window", swipe(w, 15, 0, 60, 40) && NSEqualRects(w.frame, NSOffsetRect(a, 60, -40)));
     a = w.frame;
     expect("the glide after it goes nowhere", touch(w, 0, NSEventPhaseChanged, 0, 30, 30, 0) && NSEqualRects(w.frame, a));

@@ -1,8 +1,8 @@
 // Native import and preview boundary. The editor only ever saves relative
 // Markdown links. No path from a note is used as an import source.
 #import <AppKit/AppKit.h>
+#import <AVFoundation/AVFoundation.h>
 #import <ImageIO/ImageIO.h>
-#import <Quartz/Quartz.h>
 #import <QuartzCore/QuartzCore.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <copyfile.h>
@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 extern uint64_t blood_ui_post_event(uint64_t, uint64_t, uint64_t, int64_t, int64_t);
+extern void chum_show_viewer(NSWindow *, NSArray<NSURL *> *, NSUInteger, NSRect, void (^)(void));
 extern uint64_t blood_ui_image(uint64_t, uint64_t, const uint8_t *, uint64_t, uint64_t, uint64_t);
 enum { ChumHotkey = 11, ChumDrop = 3, ChumThumbnailReady = 4 };
 static __weak NSWindow *editor;
@@ -206,6 +207,8 @@ static NSDictionary *storeFile(NSString *root, id item) {
 // Store a single explicit file or the next file in a picker/paste/drop batch.
 // Source and destination never come from Markdown. A failed item returns zero.
 static NSMutableArray *batch;
+// Files that another app wrote for a drop. They're in a temporary folder, and go once they're stored.
+static NSMutableSet<NSURL *> *promised;
 uint64_t chum_mac_store_file(const uint8_t *dir, size_t dl, const uint8_t *path, size_t pl, uint8_t *out, size_t cap) {
     @autoreleasepool {
         id item = nil;
@@ -218,6 +221,10 @@ uint64_t chum_mac_store_file(const uint8_t *dir, size_t dl, const uint8_t *path,
             [batch removeLastObject];
         }
         NSDictionary *saved = storeFile(string(dir, dl), item);
+        if ([promised containsObject:item]) {
+            [NSFileManager.defaultManager removeItemAtURL:[item URLByDeletingLastPathComponent] error:nil];
+            [promised removeObject:item];
+        }
         if (!saved) return 0;
         NSData *json = [NSJSONSerialization dataWithJSONObject:saved options:0 error:nil];
         if (!json.length || json.length > cap) return 0;
@@ -268,10 +275,61 @@ static NSArray *readBoard(NSPasteboard *board) {
 @end
 static NSMutableArray<ChumTransfer *> *drops;
 
+static BOOL landed(ChumTransfer *drop) {
+    if (!drop.items.count) return NO;
+    [drops addObject:drop];
+    if (blood_ui_post_event(editorHost, ChumHotkey, 0, ChumDrop, 0)) return YES;
+    [drops removeLastObject];
+    return NO;
+}
+
+// Photos and some other apps promise a file and write it only once it's dropped. Photos may offer a
+// still of a video as well, so a promised video always wins.
+static NSArray<NSFilePromiseReceiver *> *promises(NSPasteboard *board) {
+    NSArray<NSFilePromiseReceiver *> *all = [board readObjectsForClasses:@[NSFilePromiseReceiver.class] options:nil];
+    if (!chum_paste_has_file(board)) return all;
+    for (NSFilePromiseReceiver *one in all)
+        for (NSString *type in one.fileTypes) if ([[UTType typeWithIdentifier:type] conformsToType:UTTypeMovie]) return all;
+    return @[];
+}
+
+static void receive(ChumTransfer *drop, NSArray<NSFilePromiseReceiver *> *all) {
+    NSOperationQueue *queue = [NSOperationQueue new];
+    queue.maxConcurrentOperationCount = 1;
+    dispatch_group_t group = dispatch_group_create();
+    NSMutableDictionary<NSNumber *, NSURL *> *got = [NSMutableDictionary dictionary];
+    [all enumerateObjectsUsingBlock:^(NSFilePromiseReceiver *one, NSUInteger i, BOOL *stop) {
+        (void)stop;
+        // A folder each, so two files of one name don't meet.
+        NSURL *to = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[@"chum-" stringByAppendingString:NSUUID.UUID.UUIDString]] isDirectory:YES];
+        if (![NSFileManager.defaultManager createDirectoryAtURL:to withIntermediateDirectories:YES attributes:nil error:nil]) return;
+        dispatch_group_enter(group);
+        __block BOOL done = NO;
+        [one receivePromisedFilesAtDestination:to options:@{} operationQueue:queue reader:^(NSURL *url, NSError *error) {
+            if (done) return;
+            done = YES;
+            if (!error) got[@(i)] = url;
+            dispatch_group_leave(group);
+        }];
+    }];
+    dispatch_group_notify(group, dispatch_get_main_queue(), ^{
+        NSMutableArray *items = [NSMutableArray array];
+        for (NSUInteger i = 0; i < all.count; i++) {
+            NSURL *url = got[@(i)];
+            if (url) [promised addObject:url];
+            [items addObject:url ?: NSNull.null];
+        }
+        drop.items = items;
+        (void)landed(drop);
+    });
+}
+
 @implementation ChumDropTarget
+- (BOOL)takes:(NSPasteboard *)board {
+    return chum_paste_has_file(board) || [board canReadObjectForClasses:@[NSFilePromiseReceiver.class] options:nil];
+}
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)sender {
-    if (!(sender.draggingSourceOperationMask & NSDragOperationCopy) || !chum_paste_has_file(sender.draggingPasteboard))
-        return NSDragOperationNone;
+    if (!(sender.draggingSourceOperationMask & NSDragOperationCopy) || ![self takes:sender.draggingPasteboard]) return NSDragOperationNone;
     [self.outline removeFromSuperlayer];
     self.outline = [CALayer layer];
     self.outline.frame = NSInsetRect(self.bounds, 4, 4);
@@ -286,20 +344,16 @@ static NSMutableArray<ChumTransfer *> *drops;
 - (BOOL)wantsPeriodicDraggingUpdates { return NO; }
 - (void)draggingExited:(id<NSDraggingInfo>)sender { (void)sender; [self.outline removeFromSuperlayer]; }
 - (void)draggingEnded:(id<NSDraggingInfo>)sender { (void)sender; [self.outline removeFromSuperlayer]; }
-- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)sender { return chum_paste_has_file(sender.draggingPasteboard); }
+- (BOOL)prepareForDragOperation:(id<NSDraggingInfo>)sender { return [self takes:sender.draggingPasteboard]; }
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)sender {
     [self.outline removeFromSuperlayer];
     ChumTransfer *drop = [ChumTransfer new];
-    drop.items = readBoard(sender.draggingPasteboard);
-    if (!drop.items.count) return NO;
     NSPoint p = [self convertPoint:sender.draggingLocation fromView:nil];
     drop.at = NSMakePoint(p.x, self.isFlipped ? p.y : NSHeight(self.bounds) - p.y);
-    [drops addObject:drop];
-    if (!blood_ui_post_event(editorHost, ChumHotkey, 0, ChumDrop, 0)) {
-        [drops removeLastObject];
-        return NO;
-    }
-    return YES;
+    NSArray *later = promises(sender.draggingPasteboard);
+    if (later.count) { receive(drop, later); return YES; }
+    drop.items = readBoard(sender.draggingPasteboard);
+    return landed(drop);
 }
 @end
 
@@ -308,6 +362,7 @@ void chum_install_drops(NSWindow *window, uint64_t host) {
     editor = window;
     editorHost = host;
     drops = [NSMutableArray array];
+    promised = [NSMutableSet set];
     NSView *old = window.contentView;
     NSResponder *responder = window.firstResponder;
     ChumDropTarget *target = [[ChumDropTarget alloc] initWithFrame:old.frame];
@@ -320,7 +375,8 @@ void chum_install_drops(NSWindow *window, uint64_t host) {
         [target addSubview:v];
     }
     if (responder && responder != old) [window makeFirstResponder:responder];
-    [target registerForDraggedTypes:[dataTypes() arrayByAddingObject:NSPasteboardTypeFileURL]];
+    NSArray *files = [dataTypes() arrayByAddingObject:NSPasteboardTypeFileURL];
+    [target registerForDraggedTypes:[files arrayByAddingObjectsFromArray:NSFilePromiseReceiver.readableDraggedTypes]];
 }
 
 // Only a real registered editor can access the system clipboard or open a
@@ -331,7 +387,7 @@ uint64_t chum_mac_collect(uint64_t host, uint32_t kind, float *point, size_t cap
         NSArray *items = nil;
         if (kind == 0) {
             NSOpenPanel *panel = NSOpenPanel.openPanel;
-            panel.title = @"Attach Images or Files";
+            panel.title = @"Attach Images, Videos or Files";
             panel.prompt = @"Attach";
             panel.allowsMultipleSelection = YES;
             panel.canChooseDirectories = NO;
@@ -358,7 +414,7 @@ uint64_t chum_mac_collect(uint64_t host, uint32_t kind, float *point, size_t cap
 
 // A thumbnail is for display only. Never rewrite, resize or transcode an
 // imported original. Apply EXIF rotation here, not in the text layout.
-static CGImageRef thumbnail(CGImageSourceRef source) CF_RETURNS_RETAINED {
+static CGImageRef thumbnail(CGImageSourceRef source, int most) CF_RETURNS_RETAINED {
     if (!raster(source)) return NULL;
     NSDictionary *attrs = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
     uint64_t width = [attrs[(id)kCGImagePropertyPixelWidth] unsignedLongLongValue];
@@ -366,9 +422,38 @@ static CGImageRef thumbnail(CGImageSourceRef source) CF_RETURNS_RETAINED {
     if (!width || !height || width > 100000 || height > 100000 || width * height > 120000000) return NULL;
     NSDictionary *options = @{(id)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
                                (id)kCGImageSourceCreateThumbnailWithTransform: @YES,
-                               (id)kCGImageSourceThumbnailMaxPixelSize: @1280,
+                               (id)kCGImageSourceThumbnailMaxPixelSize: @(most),
                                (id)kCGImageSourceShouldCacheImmediately: @YES};
     return CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
+}
+
+// A picture file turned the right way up, at most `most` pixels across, for the viewer.
+CGImageRef chum_decode(NSURL *url, int most) {
+    CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
+    if (!source) return NULL;
+    CGImageRef image = thumbnail(source, most);
+    CFRelease(source);
+    return image;
+}
+
+// A frame from about a second into a video. The first one is often black.
+static CGImageRef still(int fd) CF_RETURNS_RETAINED {
+    char path[MAXPATHLEN];
+    if (fcntl(fd, F_GETPATH, path)) return NULL;
+    NSURL *url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
+    if (![[UTType typeWithFilenameExtension:url.pathExtension] conformsToType:UTTypeMovie]) return NULL;
+    AVAssetImageGenerator *frames = [AVAssetImageGenerator assetImageGeneratorWithAsset:[AVURLAsset assetWithURL:url]];
+    frames.appliesPreferredTrackTransform = YES;
+    frames.maximumSize = CGSizeMake(1280, 1280);
+    __block CGImageRef got = NULL;
+    dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    [frames generateCGImageAsynchronouslyForTime:CMTimeMake(1, 1) completionHandler:^(CGImageRef image, CMTime at, NSError *error) {
+        (void)at; (void)error;
+        got = CGImageRetain(image);
+        dispatch_semaphore_signal(done);
+    }];
+    dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+    return got;
 }
 
 // ImageIO and color conversion run on a serial queue. Only the editor
@@ -434,11 +519,10 @@ static uint64_t requestThumbnail(int fd, off_t size, uint64_t host) {
                 job.queuedFD = -1;
             }
             CGImageSourceRef source = sourceFor(fd, size);
-            if (source) {
-                CGImageRef thumb = thumbnail(source);
-                if (thumb) { renderThumbnail(job, thumb); CGImageRelease(thumb); }
-                CFRelease(source);
-            }
+            CGImageRef thumb = source ? thumbnail(source, 1280) : NULL;
+            if (source) CFRelease(source);
+            if (!thumb) thumb = still(fd);
+            if (thumb) { renderThumbnail(job, thumb); CGImageRelease(thumb); }
             close(fd);
             @synchronized (jobs) {
                 if (!jobs[key]) return;
@@ -486,85 +570,31 @@ uint32_t chum_mac_take_thumbnail(uint64_t host, uint64_t ticket, uint64_t *out, 
     }
 }
 
-// Preview in a dialog on the note, without launching a document's associated application.
-@interface ChumPreview : NSPanel
-@end
-@implementation ChumPreview
-- (BOOL)canBecomeKeyWindow { return YES; }
-- (void)done:(id)sender { (void)sender; [self.sheetParent endSheet:self]; }
-- (void)cancelOperation:(id)sender { [self done:sender]; }
-- (void)sendEvent:(NSEvent *)event {
-    // Escape, Space, Return and Command-W all put it away.
-    unsigned short key = event.type == NSEventTypeKeyDown ? event.keyCode : 0;
-    if (key == 53 || key == 49 || key == 36 || key == 76 ||
-        (key == 13 && (event.modifierFlags & NSEventModifierFlagCommand))) {
-        [self done:nil];
-        return;
+// Opens file `at` of `names`, one per line, in the viewer. `from` is where its picture is in the
+// window (left, top, width, height), or zeros.
+uint32_t chum_mac_view(uint64_t host, const uint8_t *dir, size_t dl, const uint8_t *names, size_t nl, uint64_t at, const float *from, size_t n) {
+    @autoreleasepool {
+        if (!host || host != editorHost || !editor || n < 4) return 0;
+        NSString *root = string(dir, dl), *parent = [root stringByAppendingPathComponent:@"Attachments"];
+        NSMutableArray<NSURL *> *files = [NSMutableArray array];
+        NSUInteger chosen = NSNotFound, i = 0;
+        for (NSString *name in [string(names, nl) componentsSeparatedByString:@"\n"]) {
+            struct stat st;
+            int fd = savedFile(root, name, &st);
+            if (fd >= 0) {
+                close(fd);
+                if (i == at) chosen = files.count;
+                [files addObject:[NSURL fileURLWithPath:[parent stringByAppendingPathComponent:name] isDirectory:NO]];
+            }
+            i++;
+        }
+        if (chosen == NSNotFound) return 0;
+        NSRect r = editor.frame;
+        NSRect spot = from[2] > 0 ? NSMakeRect(NSMinX(r) + from[0], NSMaxY(r) - from[1] - from[3], from[2], from[3]) : NSZeroRect;
+        NSResponder *previous = editor.firstResponder;
+        chum_show_viewer(editor, files, chosen, spot, ^{ resumeEditing(previous); });
+        return 1;
     }
-    [super sendEvent:event];
-}
-@end
-
-// The size a picture is meant to be seen at, turned the right way up, or zero for other files.
-static NSSize pictureSize(NSURL *url, CGFloat scale) {
-    CGImageSourceRef source = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
-    if (!source) return NSZeroSize;
-    NSSize size = NSZeroSize;
-    if (raster(source)) {
-        NSDictionary *info = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
-        CGFloat w = [info[(id)kCGImagePropertyPixelWidth] doubleValue], h = [info[(id)kCGImagePropertyPixelHeight] doubleValue];
-        BOOL turned = [info[(id)kCGImagePropertyOrientation] intValue] >= 5;
-        size = turned ? NSMakeSize(h / scale, w / scale) : NSMakeSize(w / scale, h / scale);
-    }
-    CFRelease(source);
-    return size;
-}
-
-static BOOL preview(NSURL *url) {
-    if (editor.attachedSheet) return YES;
-    const CGFloat bar = 52;
-    NSRect room = (editor.screen ?: NSScreen.mainScreen).visibleFrame;
-    NSSize most = NSMakeSize(MIN(860, NSWidth(room) * .8), MIN(760, NSHeight(room) * .8) - bar);
-    NSSize size = pictureSize(url, editor.backingScaleFactor ?: 1);
-    if (size.width > 0 && size.height > 0) {
-        CGFloat fit = MIN(1, MIN(most.width / size.width, most.height / size.height));
-        size = NSMakeSize(MAX(340, round(size.width * fit)), MAX(200, round(size.height * fit)));
-    } else {
-        size = NSMakeSize(MIN(640, most.width), most.height);
-    }
-    ChumPreview *panel = [[ChumPreview alloc] initWithContentRect:NSMakeRect(0, 0, size.width, size.height + bar)
-        styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
-    panel.releasedWhenClosed = NO;
-    panel.title = url.lastPathComponent;
-    panel.contentMinSize = NSMakeSize(340, 200 + bar);
-    QLPreviewView *view = [[QLPreviewView alloc] initWithFrame:NSMakeRect(0, bar, size.width, size.height) style:QLPreviewViewStyleNormal];
-    if (!view) return NO;
-    view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-    // Closing the window deactivates this view. A second -close on the
-    // view itself triggers a Quick Look assertion on macOS 26.
-    view.shouldCloseWithWindow = YES;
-    view.autostarts = NO;
-    view.previewItem = url;
-    NSButton *done = [NSButton buttonWithTitle:@"Done" target:panel action:@selector(done:)];
-    done.keyEquivalent = @"\r";
-    [done sizeToFit];
-    CGFloat wide = MAX(72, NSWidth(done.frame));
-    done.frame = NSMakeRect(size.width - wide - 14, round((bar - NSHeight(done.frame)) / 2), wide, NSHeight(done.frame));
-    done.autoresizingMask = NSViewMinXMargin;
-    NSTextField *name = [NSTextField labelWithString:url.lastPathComponent];
-    name.textColor = NSColor.secondaryLabelColor;
-    name.lineBreakMode = NSLineBreakByTruncatingMiddle;
-    [name sizeToFit];
-    name.frame = NSMakeRect(18, round((bar - NSHeight(name.frame)) / 2), NSMinX(done.frame) - 32, NSHeight(name.frame));
-    name.autoresizingMask = NSViewWidthSizable;
-    for (NSView *part in @[view, name, done]) [panel.contentView addSubview:part];
-    NSResponder *previous = editor.firstResponder;
-    [editor beginSheet:panel completionHandler:^(NSModalResponse response) {
-        (void)response;
-        [panel close];
-        resumeEditing(previous);
-    }];
-    return YES;
 }
 
 uint32_t chum_mac_file_action(uint64_t host, const uint8_t *dir, size_t dl, const uint8_t *name, size_t nl, uint32_t action) {
@@ -578,7 +608,6 @@ uint32_t chum_mac_file_action(uint64_t host, const uint8_t *dir, size_t dl, cons
         NSString *parent = [root stringByAppendingPathComponent:@"Attachments"];
         NSURL *url = [NSURL fileURLWithPath:[parent stringByAppendingPathComponent:leaf] isDirectory:NO];
         switch (action) {
-            case 1: return preview(url);
             case 2: [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[url]]; return 1;
             case 3: {
                 NSPasteboard *board = NSPasteboard.generalPasteboard;

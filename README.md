@@ -9,6 +9,7 @@ Your notes are plain `.md` files in one folder. Chum has no account and no netwo
 - **⌃⌥J** shows or hides Chum from any app while it is running.
 - **⌘P** switches notes.
 - **⌘K** searches every action.
+- **⌃⌘T** keeps Chum on top of your other apps, or stops. The **Window** menu has it too, as **Keep on Top**.
 
 ## Install
 
@@ -76,7 +77,7 @@ The window grows and shrinks with the note. To give it more height, drag its edg
 
 ## Trackpad
 
-- To move the window, swipe with two fingers on the bar along its top. To move it from anywhere in the window, hold **Option** while you swipe. Other two-finger swipes scroll the note.
+- To move the window, swipe with two fingers anywhere in it. If the note is too long to fit, swiping up or down scrolls it, so start the swipe sideways to move the window. You can also swipe on the bar along the top, or hold **Option** while you swipe.
 - To change the text size, pinch. Move two fingers apart for bigger text or together for smaller text. The size goes from 12 to 32 points, the same range as **⌘+** and **⌘−**.
 
 The pointer moves with the window, so you can swipe again to keep going. The window can't go under the menu bar. To reach a monitor above, keep swiping up.
@@ -91,10 +92,21 @@ Swabbing is off until you turn it on. Press ⌘K, choose **Double-Tap Shift to S
 - Some apps do not share their selection. For those, Chum copies the text and then puts your clipboard back.
 - While the Copper notes app is open, Chum ignores the double taps, because Copper uses the same ones.
 
-## Images and files
+## Images, videos and files
 
-- Click the paperclip or press **⇧⌘A** to choose one or more files. You can also drop files into the note or paste a copied image, PDF or Finder selection with **⌘V**.
-- Click a file to select it. Press **Space** or **Return**, or double-click the file, to preview it in a dialog on the note. Escape, Space, Return or **Done** closes the dialog.
+- Click the paperclip or press **⇧⌘A** to choose one or more files. You can also drop files into the note, including from Photos, or paste a copied image, PDF or Finder selection with **⌘V**.
+- Click an image or a video to open it in the viewer. To open any other file, double-click it, or click it and press **Space** or **Return**.
+- A video shows a still with a play button. Chum does this for `.mov`, `.mp4` and `.m4v` files.
+
+In the viewer:
+
+- To see the note's other images and videos, press the left and right arrow keys, click the arrows at the top, or swipe sideways.
+- To look closer at an image, pinch or double-click it.
+- To resize the viewer, drag its edge or corner. Chum opens it at that size from then on.
+- To close the viewer, press Escape or Return, or click the note. **Space** closes it too, except on a video, where it plays and pauses.
+
+In the note:
+
 - Right-click for **Show in Finder**, **Copy File**, **Copy Markdown Link** or **Remove from Note**. With a file selected, ⌘K also offers preview, reveal, copy file and removal.
 - **⌘Z** undoes a whole import at once. Backspace immediately after a file selects it first. Backspace on a selected file removes the link.
 
