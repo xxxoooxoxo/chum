@@ -9,7 +9,7 @@
 extern uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b);
 // The library's event kinds, and the `Hotkey` ids that app.blood gives this file's messages.
 enum { EV_DOWN = 4, EV_UP = 5, EV_HOTKEY = 11, RIGHT_BUTTON = 1 << 16 };
-enum { HOTKEY_SUMMON = 1, HOTKEY_SWABBED = 2, HOTKEY_PROOFED = 5, HOTKEY_REOPENED = 6 };
+enum { HOTKEY_SUMMON = 1, HOTKEY_SWABBED = 2, HOTKEY_PROOFED = 5, HOTKEY_REOPENED = 6, HOTKEY_SPREAD = 7, HOTKEY_PINCHED = 8 };
 extern void chum_install_drops(NSWindow *, uint64_t);
 extern BOOL chum_paste_has_file(NSPasteboard *);
 static NSWindow *note_window(void);
@@ -21,6 +21,7 @@ static double g_height = 0;
 static float g_chosen = 0;
 static void size_window(NSWindow *w, NSRect frame);
 static void watch_edges(NSWindow *note);
+static void watch_trackpad(void);
 
 // Hides the app, which hands the keyboard back to whichever app had it before.
 void chum_mac_hide(void) { [NSApp hide:nil]; }
@@ -255,6 +256,7 @@ void chum_mac_watch_right_clicks(uint64_t host) {
     NSWindow *note = note_window();
     watch_full_screen(note);
     watch_edges(note);
+    watch_trackpad();
     chum_install_drops(note, host);
     // The library keeps Dock clicks to itself. Chum is always hidden when its window is away, so
     // being unhidden is the sign to bring it back.
@@ -564,6 +566,85 @@ static void watch_edges(NSWindow *note) {
 uint32_t chum_mac_live_resizing(void) {
     if (note_window().inLiveResize || (g_edges & (EDGE_TOP | EDGE_BOTTOM))) return 2;
     return g_edges ? 1u : 0u;
+}
+
+// The trackpad. Two fingers that start on the bar along the top, or anywhere with Option held, carry
+// the window. Anywhere else they scroll the note. Pinching changes the size of the text.
+static const CGFloat BAR = 38.0; // As in app.blood.
+// How much of a pinch makes the text one point bigger or smaller.
+static const CGFloat PINCH_STEP = 0.06;
+static BOOL g_carrying = NO;
+// Where the fingers have pulled the pointer to, and how far it is from the window's top left corner.
+static NSPoint g_pull, g_hold;
+
+static NSScreen *screen_at(NSPoint p) {
+    for (NSScreen *s in NSScreen.screens) if (NSMouseInRect(p, s.frame, NO)) return s;
+    return nil;
+}
+
+static void carry(NSWindow *w, CGFloat dx, CGFloat dy) {
+    NSScreen *on = screen_at(g_pull) ?: w.screen ?: NSScreen.mainScreen;
+    NSPoint p = NSMakePoint(g_pull.x + dx, g_pull.y + dy);
+    NSScreen *next = screen_at(p);
+    if (next) on = next;
+    NSRect all = on.frame;
+    p.x = MAX(NSMinX(all), MIN(p.x, NSMaxX(all) - 1));
+    p.y = MAX(NSMinY(all) + 1, MIN(p.y, NSMaxY(all)));
+    // The title bar can't go under the menu bar. Pulling on past it reaches a monitor above, if there is one.
+    CGFloat top = MIN(round(p.y + g_hold.y), NSMaxY(on.visibleFrame));
+    if (!screen_at(NSMakePoint(p.x, NSMaxY(all) + 1))) p.y = MIN(p.y, top - g_hold.y);
+    g_pull = p;
+    [w setFrameTopLeftPoint:NSMakePoint(round(p.x - g_hold.x), top)];
+    // The pointer goes along, so the next swipe is still over the window. Without the second call,
+    // macOS ignores the trackpad for a moment after the first.
+    CGWarpMouseCursorPosition(CGPointMake(NSMinX(w.frame) + g_hold.x, NSMaxY(NSScreen.screens[0].frame) - NSMaxY(w.frame) + g_hold.y));
+    CGAssociateMouseAndMouseCursorPosition(true);
+}
+
+// Acts on a swipe or a pinch over the note, and says whether that was all there was to do with it.
+static BOOL took_touch(NSEvent *e) {
+    if (e.type != NSEventTypeScrollWheel && e.type != NSEventTypeMagnify) return NO;
+    NSWindow *note = note_window();
+    if (!note || e.window != note || note.attachedSheet) return NO;
+    if (e.type == NSEventTypeMagnify) {
+        static CGFloat spread = 0;
+        if (e.phase == NSEventPhaseBegan) spread = 0;
+        spread += e.magnification;
+        for (; spread >= PINCH_STEP; spread -= PINCH_STEP) (void)blood_ui_post_event(g_host, EV_HOTKEY, 0, HOTKEY_SPREAD, 0);
+        for (; spread <= -PINCH_STEP; spread += PINCH_STEP) (void)blood_ui_post_event(g_host, EV_HOTKEY, 0, HOTKEY_PINCHED, 0);
+        return YES;
+    }
+    if (e.phase & (NSEventPhaseMayBegin | NSEventPhaseBegan)) {
+        NSRect f = note.frame;
+        g_carrying = !g_full && ((e.modifierFlags & NSEventModifierFlagOption) || f.size.height - e.locationInWindow.y < BAR);
+        g_pull = NSEvent.mouseLocation;
+        g_hold = NSMakePoint(g_pull.x - NSMinX(f), NSMaxY(f) - g_pull.y);
+    }
+    // A mouse wheel has no phases, and always scrolls.
+    if (!g_carrying || (e.phase == NSEventPhaseNone && e.momentumPhase == NSEventPhaseNone)) return NO;
+    // The window stops when the fingers lift, so the glide after that goes nowhere.
+    if (e.phase != NSEventPhaseNone) {
+        CGFloat way = e.directionInvertedFromDevice ? 1.0 : -1.0;
+        carry(note, e.scrollingDeltaX * way, -e.scrollingDeltaY * way);
+    }
+    return YES;
+}
+
+// Blood's window code takes scrolls straight off the queue, where an event monitor never sees them.
+@interface ChumApp : NSApplication
+@end
+@implementation ChumApp
+- (NSEvent *)nextEventMatchingMask:(NSEventMask)mask untilDate:(NSDate *)until inMode:(NSRunLoopMode)mode dequeue:(BOOL)dequeue {
+    NSEvent *e;
+    do e = [super nextEventMatchingMask:mask untilDate:until inMode:mode dequeue:dequeue];
+    while (e && dequeue && took_touch(e));
+    return e;
+}
+@end
+
+static void watch_trackpad(void) {
+    // Any other class would mean something else has already changed it.
+    if (object_getClass(NSApp) == NSApplication.class) object_setClass(NSApp, ChumApp.class);
 }
 
 // Shows or hides the red, yellow and green buttons.

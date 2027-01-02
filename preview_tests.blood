@@ -323,3 +323,39 @@ test "a long note keeps up, and keeps its place, while an edge is dragged" {
         }
     }
 }
+
+test "pinching changes the text size, and what was being read stays put" {
+    provide { std.sys.Host, ui.WindowHost, chum.Mac } {
+        let tmp = std.r#test.TempDir.with_prefix("chum-pinch")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let long: str = ""
+        for _ in 0..20 { long.push(TOUR); long.push("\n\n") }
+        for mode in [0u64, 2, 1] {
+            let g = preview_rig(long, 1000, mode, 0, tmp.path())?
+            g.s.choose_height(640.0)
+            run_for(mut g, 60)
+            let leaf = mode == 2
+            let sink = ui.Cmds.new<Msg>()
+            on(mut g.s, .Scroll { x: 20.0, dy: 3000.0 }, mut sink)
+            let was = g.s.size
+            let caret = g.s.buf.at
+            let before = g.s.point_at(leaf, (if leaf { g.s.read } else { g.s.scroll }) + g.s.share(leaf) * g.s.view_h() - TOP).line
+            for _ in 0..3 { post(g, ui.engine.EV_HOTKEY, 0, SPREAD.to_i64(), 0) }
+            run_for(mut g, 60)
+            assert g.s.size == was + 3.0 && g.s.buf.at == caret
+            let after = g.s.point_at(leaf, (if leaf { g.s.read } else { g.s.scroll }) + g.s.share(leaf) * g.s.view_h() - TOP).line
+            assert after + 3 >= before && after <= before + 3
+            // It stops at the sizes Command-plus and Command-minus do, and comes straight back.
+            for _ in 0..40 { post(g, ui.engine.EV_HOTKEY, 0, SPREAD.to_i64(), 0) }
+            run_for(mut g, 60)
+            assert g.s.size == 32.0
+            post(g, ui.engine.EV_HOTKEY, 0, PINCHED.to_i64(), 0)
+            run_for(mut g, 40)
+            assert g.s.size == 31.0
+            for _ in 0..40 { post(g, ui.engine.EV_HOTKEY, 0, PINCHED.to_i64(), 0) }
+            run_for(mut g, 60)
+            assert g.s.size == 12.0 && g.s.buf.text == long
+            g.r.close()
+        }
+    }
+}
